@@ -1,0 +1,67 @@
+# TD-MPC2 on `walker_walk` from pixels
+
+Runs the official [TD-MPC2](https://github.com/nicklashansen/tdmpc2) code (MIT, pinned commit
+`332f19e4aba4bffe2dc736f45ea7f7bdc585903a`) without modifying it, on the same task as
+`DreamerV3_DMC_Walker.ipynb`, with logs in the same format. Hyperparameters are upstream's defaults.
+
+| Setting | Value |
+| --- | --- |
+| Task | `walker_walk`, 64×64 RGB, camera 0, action repeat 2, 1,000 env steps per episode |
+| Budget | 250,000 env steps = **125,000 decisions** (upstream's `steps` counts decisions) |
+| Seeds | 7, 8, 9 (environment, warm-up actions and network are all seeded) |
+| Model | upstream's default 5M size |
+
+Differences from the Dreamer runs, all of them defaults of the two methods: TD-MPC2 stacks 3 frames
+because it has no memory, uses 1 environment instead of 4, and makes one update per decision
+(Dreamer: about one per 4 decisions).
+
+## Reproduce on RunPod
+
+Pod: 1× A100 SXM 80GB (Secure Cloud), image `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404`, 40 GB
+container disk, a 20 GB network volume at `/workspace`, and the variable
+`NVIDIA_DRIVER_CAPABILITIES=all` (needed for GPU rendering). Put this repo in `/workspace/code`, then:
+
+```bash
+cd /workspace/code
+bash tdmpc2/runpod_setup.sh                                               # once per new pod
+PRESET=smoke bash tdmpc2/run_all.sh                                       # short end-to-end test
+nohup bash tdmpc2/run_all.sh > /workspace/run_all.log 2>&1 &              # full runs, 3 seeds in parallel
+tail -n 2 /workspace/runs/*demo*/train.log                                # progress
+```
+
+If anything interrupts it, run the same `run_all.sh` command again. Finished parts are skipped and
+training resumes from the last checkpoint (every 20 episodes).
+
+## Single steps
+
+```bash
+PY=/opt/venv-tdmpc2/bin/python; D=/workspace/runs/dmc_walker_walk_size5m_demo_seed7
+$PY tdmpc2/train_tdmpc2.py   --logdir $D --seed 7
+$PY tdmpc2/eval_tdmpc2.py    --logdir $D      # 10 full episodes + 256×256 video
+$PY tdmpc2/time_actions.py   --logdir $D      # 1,000 actions; refuses to run next to other runs
+$PY tdmpc2/export_latents.py --logdir $D      # 20 episodes, 1-15 step rollouts
+$PY tdmpc2/linear_probe.py   --logdir $D
+$PY tdmpc2/plot_scores.py --out curves.png --run TD-MPC2=$D --run DreamerV3=path/to/dreamer/logdir
+```
+
+## Outputs in each run folder
+
+| File | Content |
+| --- | --- |
+| `scores.jsonl`, `metrics.jsonl` | Same keys as Dreamer: `step` (env steps), `episode/score`, `train/loss/...` |
+| `tdmpc2_scores.csv` | `env_step,episode_score`, like `dreamerv3_scores.csv` |
+| `ckpt/final.pt` | Final weights, loadable by upstream. `ckpt/resume.pt` is only for resuming |
+| `eval.json`, `videos/` | Final evaluation |
+| `decision_time.json` | Seconds per action |
+| `latents/*.npz`, `probe.csv`, `probe.png` | Latents, true states, rollouts, probe error per horizon |
+| `replay/episode_*.npz` | All training data, for the JEPA model |
+
+Each replay episode holds `frames` (501, 64, 64, 3) uint8, `actions` (500, 6), `rewards` (500,),
+`physics_state` (501, 18) and `proprio` (501, 24). `actions[t]` leads from `frames[t]` to `frames[t+1]`.
+
+## Reading the probe
+
+- TD-MPC2 trains its latent rollouts 3 steps ahead. Steps 4-15 go beyond what it was trained for.
+- The probe predicts `proprio`, not `physics_state`: the horizontal position in `physics_state` cannot
+  be seen, because the camera follows the walker.
+- Upstream's encoder applies a random image shift at all times, also when acting. The latents include it.

@@ -12,6 +12,7 @@ termcolor==2.4.0
 tqdm==4.66.4
 imageio==2.34.1
 imageio-ffmpeg==0.4.9
+psutil==5.9.8  # Needed by imageio to write mp4; missing upstream.
 # Not in the upstream file: used by our plots and videos.
 matplotlib==3.8.4
 pillow==10.3.0

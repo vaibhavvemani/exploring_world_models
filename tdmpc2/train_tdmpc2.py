@@ -162,7 +162,7 @@ def train(args):
 
     while step < total_steps:
         started, first_step = time.time(), step
-        episode, done, metrics = Episode(env), False, {}
+        episode, done, losses = Episode(env), False, {}
         while not done:
             if step > cfg.seed_steps:
                 action = bench.act(agent, episode.obs, t0=not episode.actions, eval_mode=False)
@@ -171,11 +171,15 @@ def train(args):
             done = episode.step(action)
             if step >= cfg.seed_steps:
                 updates = cfg.seed_steps if step == cfg.seed_steps else 1
-                for _ in range(updates):
-                    metrics = agent.update(buffer)
+                for _ in range(updates - 1):
+                    agent.update(buffer)
+                metrics = agent.update(buffer)
+                if done:
+                    losses = {LOSSES[k]: float(v) for k, v in metrics.items() if k in LOSSES}
+                # Keeping these tensors alive makes torch.compile's bookkeeping several times slower.
+                del metrics
             step += 1
 
-        losses = {LOSSES[k]: float(v) for k, v in metrics.items() if k in LOSSES}
         if not all(np.isfinite(v) for v in losses.values()):
             raise FloatingPointError(f"Non-finite training metric at decision {step}: {losses}")
         actions, rewards = torch.stack(episode.actions), torch.stack(episode.rewards)

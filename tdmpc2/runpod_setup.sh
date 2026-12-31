@@ -5,6 +5,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VENV="${VENV:-/opt/venv-tdmpc2}"
 export TDMPC2_UPSTREAM="${TDMPC2_UPSTREAM:-/workspace/tdmpc2-upstream}" MUJOCO_GL=egl
+# RunPod images put the uv cache on the network volume, which is slow for many small files.
+export UV_CACHE_DIR=/root/.cache/uv
 COMMIT=332f19e4aba4bffe2dc736f45ea7f7bdc585903a
 
 apt-get update -qq

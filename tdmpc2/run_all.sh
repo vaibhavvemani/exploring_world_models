@@ -17,6 +17,11 @@ exec 9>/tmp/tdmpc2_run_all.lock
 flock -n 9 || { echo "run_all.sh is already running"; exit 1; }
 dir() { echo "$RUNS/dmc_walker_walk_size5m_${PRESET}_seed$1"; }
 
+# MPS lets the parallel runs use the GPU at the same time instead of taking turns.
+export CUDA_MPS_PIPE_DIRECTORY=/tmp/mps CUDA_MPS_LOG_DIRECTORY=/tmp/mps-log
+mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
+pgrep -x nvidia-cuda-mps >/dev/null || pgrep -f nvidia-cuda-mps-control >/dev/null || nvidia-cuda-mps-control -d 9>&-
+
 pids=()
 for seed in $SEEDS; do
   mkdir -p "$(dir "$seed")"
