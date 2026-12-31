@@ -34,8 +34,20 @@ training resumes from the last checkpoint (every 20 episodes).
 A resumed run continues correctly but not bit for bit: its later returns differ slightly from an
 uninterrupted run.
 
-Measured on this pod with 3 seeds in parallel: 33 decisions/s per seed, so a bit over 1 hour for the
+Measured on this pod with 3 seeds in parallel: about 32 decisions/s per seed, so a bit over 1 hour for the
 full budget. The script uses NVIDIA MPS for the parallel stages and turns it off for decision timing.
+
+## Results (250k env steps, seeds 7, 8, 9)
+
+| | Seed 7 | Seed 8 | Seed 9 | Mean ± std over seeds |
+| --- | --- | --- | --- | --- |
+| Training return, last 10 episodes | 896.9 | 852.2 | 881.7 | 876.9 ± 22.7 |
+| Final evaluation, 10 episodes | 924.0 | 900.2 | 922.5 | 915.6 ± 13.3 |
+| Probe R², horizon 1 / 3 / 5 | 0.71 / 0.66 / 0.60 | 0.71 / 0.67 / 0.62 | 0.72 / 0.68 / 0.62 | |
+| Probe R², horizon 10 / 15 | 0.32 / -0.12 | 0.31 / -0.59 | 0.35 / -0.26 | |
+
+Decision time: 3.6 ms per action on an A100 SXM 80GB. Training time: 1.13 hours for the 3 seeds in
+parallel, with 5.2 GB peak GPU memory per seed.
 
 ## Single steps
 
