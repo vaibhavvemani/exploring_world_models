@@ -31,6 +31,11 @@ tail -n 2 /workspace/runs/*demo*/train.log                                # prog
 
 If anything interrupts it, run the same `run_all.sh` command again. Finished parts are skipped and
 training resumes from the last checkpoint (every 20 episodes).
+A resumed run continues correctly but not bit for bit: its later returns differ slightly from an
+uninterrupted run.
+
+Measured on this pod with 3 seeds in parallel: 33 decisions/s per seed, so a bit over 1 hour for the
+full budget. The script uses NVIDIA MPS for the parallel stages and turns it off for decision timing.
 
 ## Single steps
 
