@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Train all seeds in parallel, then evaluate, time (alone on the GPU) and export latents.
+# Train all seeds in parallel, evaluate and export latents in parallel, then time actions alone on the GPU.
 #   bash tdmpc2/run_all.sh            full runs: 250k env steps, seeds 7 8 9
 #   PRESET=smoke bash tdmpc2/run_all.sh
 # Rerun the same command after an interruption: finished parts are skipped, training resumes.
@@ -22,24 +22,33 @@ export CUDA_MPS_PIPE_DIRECTORY=/tmp/mps CUDA_MPS_LOG_DIRECTORY=/tmp/mps-log
 mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
 pgrep -x nvidia-cuda-mps >/dev/null || pgrep -f nvidia-cuda-mps-control >/dev/null || nvidia-cuda-mps-control -d 9>&-
 
-pids=()
-for seed in $SEEDS; do
-  mkdir -p "$(dir "$seed")"
-  "$PYTHON" "$HERE/train_tdmpc2.py" --logdir "$(dir "$seed")" --seed "$seed" --preset "$PRESET" \
-    >> "$(dir "$seed")/train.log" 2>&1 9>&- &
-  pids+=($!)
-done
-failed=0
-for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-[ "$failed" = 0 ] || { echo "TRAINING_FAILED: see $RUNS/*/train.log"; exit 1; }
+train() {
+  "$PYTHON" "$HERE/train_tdmpc2.py" --logdir "$(dir "$1")" --seed "$1" --preset "$PRESET" >> "$(dir "$1")/train.log" 2>&1
+}
+analyse() {
+  local D; D="$(dir "$1")"
+  [ -f "$D/eval.json" ] || "$PYTHON" "$HERE/eval_tdmpc2.py" --logdir "$D" --episodes "$EVAL" || return 1
+  [ -f "$D/probe.json" ] || { "$PYTHON" "$HERE/export_latents.py" --logdir "$D" --episodes "$LATENT" \
+                              && "$PYTHON" "$HERE/linear_probe.py" --logdir "$D"; }
+}
+parallel_seeds() {  # Run one stage for all seeds at once; fail if any seed fails.
+  local pids=() failed=0 seed pid
+  for seed in $SEEDS; do "$1" "$seed" 9>&- & pids+=($!); done
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  [ "$failed" = 0 ] || { echo "FAILED: $1 (see this output and $RUNS/*/train.log)"; exit 1; }
+}
 
+for seed in $SEEDS; do mkdir -p "$(dir "$seed")"; done
+parallel_seeds train
+parallel_seeds analyse
+
+# Decision time: one run at a time, alone on the GPU, without MPS.
+echo quit | nvidia-cuda-mps-control >/dev/null || true
+unset CUDA_MPS_PIPE_DIRECTORY CUDA_MPS_LOG_DIRECTORY
 for seed in $SEEDS; do
-  D="$(dir "$seed")"
-  [ -f "$D/eval.json" ] || "$PYTHON" "$HERE/eval_tdmpc2.py" --logdir "$D" --episodes "$EVAL"
-  [ -f "$D/decision_time.json" ] || "$PYTHON" "$HERE/time_actions.py" --logdir "$D"
-  [ -f "$D/probe.json" ] || { "$PYTHON" "$HERE/export_latents.py" --logdir "$D" --episodes "$LATENT"
-                              "$PYTHON" "$HERE/linear_probe.py" --logdir "$D"; }
+  [ -f "$(dir "$seed")/decision_time.json" ] || "$PYTHON" "$HERE/time_actions.py" --logdir "$(dir "$seed")"
 done
+
 args=(); for seed in $SEEDS; do args+=(--run "TD-MPC2=$(dir "$seed")"); done
 "$PYTHON" "$HERE/plot_scores.py" --out "$RUNS/tdmpc2_${PRESET}_curve.png" "${args[@]}"
 echo ALL_DONE
