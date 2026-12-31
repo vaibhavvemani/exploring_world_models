@@ -1,0 +1,12 @@
+# CPU dependencies for the pinned upstream revision in train_dreamerv3.py.
+chex==0.1.88
+einops==0.8.1
+elements==3.19.1
+granular==0.20.3
+gymnasium==1.2.1
+jax==0.4.33
+ninjax==3.5.1
+numpy==1.26.4
+optax==0.2.4
+portal==3.5.0
+ruamel.yaml==0.18.17
