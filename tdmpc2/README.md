@@ -43,8 +43,6 @@ full budget. The script uses NVIDIA MPS for the parallel stages and turns it off
 | --- | --- | --- | --- | --- |
 | Training return, last 10 episodes | 896.9 | 852.2 | 881.7 | 876.9 ± 22.7 |
 | Final evaluation, 10 episodes | 924.0 | 900.2 | 922.5 | 915.6 ± 13.3 |
-| Probe R², horizon 1 / 3 / 5 | 0.71 / 0.66 / 0.60 | 0.71 / 0.67 / 0.62 | 0.70 / 0.66 / 0.61 | |
-| Probe R², horizon 10 / 15 | 0.32 / -0.13 | 0.31 / -0.61 | 0.36 / -0.19 | |
 
 Decision time: 3.6 ms per action on an A100 SXM 80GB, with full MPPI planning (`mpc: true`, 6 iterations,
 512 samples, horizon 3) and `torch.compile`; image encoding and the copy to and from the GPU are included. Training time: 1.13 hours for the 3 seeds in
@@ -104,6 +102,8 @@ For an episode of T decisions, latent size D and longest horizon K:
 D may differ between models. K may too: the longest horizon that all models have is used, or `--horizon`.
 For DreamerV3, join the deterministic and stochastic state into one vector per step. Other arrays are ignored.
 
+`policy` (the name stored in the shared episode) is optional. With it, scores are also given per policy.
+
 ### What is the same for every model
 
 - **Episodes and targets:** the script compares actions and true states and stops if any folder differs.
@@ -112,15 +112,84 @@ For DreamerV3, join the deterministic and stochastic state into one vector per s
   choose the ridge penalty, and the probe is then refitted on all non-test episodes.
 - **Latent scale:** the penalty is relative to the latents' variance, so scale does not matter.
 
-### The shared episodes
+## Shared probe dataset
 
-All models must encode the *same* recorded episodes, not episodes they play themselves. Use one fixed
-`latents/` folder, such as the one of seed 7: its `actions`, `proprio` and `physics_state` define the episodes.
-It holds no images. Re-render them by setting `physics_state[t]` in dm_control's `walker`/`walk` and calling
-`render(64, 64, camera_id=0)`. Do not use the replay data for this, because JEPA trains on it.
+`walker_probe.zip` (30 MB now, about 45 MB with the Dreamer episodes) holds the recorded episodes that every
+model encodes. It is not in git; ask the TD-MPC2 member for it. Settings are those of training: 64×64 RGB,
+camera 0, action repeat 2, 500 decisions. Nobody may train on these episodes.
 
-The probe results above are per seed, each on that seed's own 20 episodes. For the comparison, seeds 8 and 9
-still have to be encoded on the shared episodes. Episodes played by TD-MPC2 may also favour TD-MPC2.
+| Slots | Policy | Status |
+| --- | --- | --- |
+| 000, 003, ..., 027 | uniform random actions | recorded, returns 31-55 |
+| 001, 004, ..., 028 | TD-MPC2 seed 7, full planning | recorded, returns 868-941 |
+| 002, 005, ..., 029 | DreamerV3 | **empty: to be added by the Dreamer member** |
+
+The policies alternate so that the test episodes (021-029) hold 3 of each, and the random and TD-MPC2 test
+episodes stay the same when Dreamer's are added. Each `episode_XXX.npz` holds:
+
+| Array | Shape | Content |
+| --- | --- | --- |
+| `frames` | (501, 64, 64, 3) uint8 | Image of every observation |
+| `actions` | (500, 6) float32 | `actions[t]` leads from `frames[t]` to `frames[t+1]`, in [-1, 1] |
+| `rewards` | (500,) float32 | Sum over the 2 repeated steps |
+| `physics_state` | (501, 18) float64 | qpos + qvel, enough to restore the simulator |
+| `proprio` | (501, 24) float32 | Orientations, height, velocities: the probe's target |
+| `policy`, `env_seed` | scalars | Who played, and the environment seed (5000 + slot) |
+
+### Add the Dreamer episodes
+
+In the Dreamer environment, after training (needs the pinned MuJoCo of `DREAMER_CHANGES.md`):
+
+```bash
+unzip walker_probe.zip
+python tdmpc2/collect_probe_dreamer.py --upstream /content/dreamerv3 --logdir LOGDIR --data walker_probe
+python tdmpc2/probe_dataset.py zip --data walker_probe      # checks all files, writes walker_probe.zip
+```
+
+Then everyone replaces their copy and encodes again: results from the 20- and 30-episode versions are not
+comparable, and the probe's fingerprint shows which version was used.
+
+### Encode it
+
+Every model writes one folder in the input format above. Copy `actions`, `proprio` and `policy` unchanged,
+keep the file names, and use horizon K = 15.
+
+**TD-MPC2**, on a GPU or a CPU, once per seed (writes `LOGDIR/probe_latents`):
+
+```bash
+python tdmpc2/encode_probe_tdmpc2.py --logdir LOGDIR --data walker_probe
+```
+
+**DreamerV3.** Restore the agent as in `collect_probe_dreamer.py`, then for each episode:
+
+1. Run encoder and RSSM `observe` over `frames[0..500]`. The previous action at step t is `actions[t-1]`;
+   step 0 has `is_first=True`. `z[t]` is `deter` and the flattened `stoch` joined: posterior, sampled once, fixed seed.
+2. From the posterior at t, call `imagine` with the recorded `actions[t], ..., actions[t+14]`, not with the
+   policy. The state after k actions, joined the same way, is `z_rollout[t, k-1]`.
+
+**JEPA.**
+
+1. `z[t]` is the encoder output for `frames[t]`. If the encoder takes several frames, use only frames up to t
+   and repeat `frames[0]` at the start. Use the encoder that the predictor is trained to match, and
+   flatten or pool patch tokens into one vector, the same way everywhere.
+2. Apply the action-conditioned predictor k times from `z[t]`, feeding back its own output, with
+   `actions[t], ..., actions[t+k-1]`. That is `z_rollout[t, k-1]`.
+
+For both, leave `z_rollout[t, k-1]` NaN where t + k > 500.
+
+### TD-MPC2 result on the 20 episodes recorded so far
+
+R², mean over seeds 7, 8 and 9, in brackets "nothing changes" (persistence):
+
+| Test episodes | now | 1 ahead | 3 | 5 | 10 | 15 |
+| --- | --- | --- | --- | --- | --- | --- |
+| all | 0.65 | 0.65 (0.45) | 0.61 (0.22) | 0.57 (0.11) | 0.44 (-0.01) | 0.30 (0.05) |
+| random policy | 0.54 | 0.55 (0.32) | 0.51 (0.12) | 0.46 (0.07) | 0.40 (0.02) | 0.37 (0.04) |
+| TD-MPC2 seed 7 | 0.76 | 0.75 (0.58) | 0.72 (0.32) | 0.68 (0.16) | 0.48 (-0.03) | 0.22 (0.06) |
+
+Errors are relative to the variance of the whole test set, so these numbers cannot be compared with probes on
+other episodes. A model has an advantage on episodes it played itself: on the TD-MPC2 episodes at 15 ahead,
+seed 7 reaches 0.48, seeds 8 and 9 only 0.14 and 0.05. So also compare the models on the random episodes.
 
 ## Reading the probe
 

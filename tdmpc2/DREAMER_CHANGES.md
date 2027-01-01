@@ -22,12 +22,17 @@ All in `DreamerV3_DMC_Walker.ipynb`. No Dreamer file has been changed on this br
    upstream.make_env = make_env
    ```
 
-2. **Seeds 7, 8 and 9.** Set `SEED` and rerun the config and training cells once per seed. Each seed
+2. **Pin MuJoCo.** In the install cell, replace `dm_control mujoco` with `dm_control==1.0.16 mujoco==3.1.2`, the
+   versions of the TD-MPC2 runs and of the JEPA training data. Unpinned, the cell now installs MuJoCo 4.2.0. Its
+   physics agree, but it draws clearly different images: 12 of 255 levels apart on average, more than two
+   consecutive frames (7). Runs trained with unpinned versions saw other images than the shared probe dataset.
+3. **Seeds 7, 8 and 9.** Set `SEED` and rerun the config and training cells once per seed. Each seed
    gets its own `LOGDIR` already.
-3. **250k env steps.** Keep `PRESET = "demo"`. It already is 250k.
-4. **Keep the final checkpoint.** The launcher already saves one at the end, but Colab deletes it with
+4. **250k env steps.** Keep `PRESET = "demo"`. It already is 250k.
+5. **Keep the final checkpoint.** The launcher already saves one at the end, but Colab deletes it with
    the session. Set `USE_GOOGLE_DRIVE = True`, and keep `ckpt/`, `config.yaml` and `scores.jsonl`.
+6. **Add the Dreamer episodes to the shared probe dataset** with `collect_probe_dreamer.py`, then encode the dataset.
+   Both are described in `README.md`.
 
-With those checkpoints, final evaluation (10 full episodes), decision time and latent export can be done
-afterwards. Decision time has to be measured on the same GPU type as TD-MPC2 (A100 SXM 80GB). For the
-linear probe, encode the shared episodes and save the latents in the format described in `README.md`.
+With those checkpoints, final evaluation (10 full episodes) and decision time can be done afterwards. Decision
+time has to be measured on the same GPU type as TD-MPC2 (A100 SXM 80GB).
