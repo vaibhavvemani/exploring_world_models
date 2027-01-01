@@ -106,6 +106,20 @@ def load_final(args, seed):
     return env, agent
 
 
+def load_world_model(args, device):
+    """Only the world model of a finished run, without the planner; also works on the CPU."""
+    cfg = make_config(args.upstream, args.logdir, seed=0, steps=1, compile=False)
+    from common.layers import api_model_conversion
+    from common.world_model import WorldModel
+    from envs import make_env
+
+    make_env(cfg)  # Fills in the shapes that the model needs.
+    model = WorldModel(cfg).to(device)
+    state = torch.load(args.logdir / "ckpt" / "final.pt", map_location=device, weights_only=False)["model"]
+    model.load_state_dict(api_model_conversion(model.state_dict(), state))
+    return model.eval()
+
+
 def act(agent, obs, t0, eval_mode):
     torch.compiler.cudagraph_mark_step_begin()
     return agent.act(obs, t0=t0, eval_mode=eval_mode)

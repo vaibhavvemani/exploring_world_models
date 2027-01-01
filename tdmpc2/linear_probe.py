@@ -10,7 +10,8 @@ model is scored on the same targets, the same starting points and the same train
 
 The probe is ridge regression on real latents. Its penalty is relative to the latents' own variance and
 is chosen per model on validation episodes, so a model's latent scale or size gives it no advantage.
-R2 is averaged over the target values (1 = perfect).
+R2 is averaged over the target values (1 = perfect). If the files name the policy that played each episode,
+the same probe is also scored per policy, with errors relative to the variance of the whole test set.
 """
 
 import argparse
@@ -45,6 +46,8 @@ def load(folder, target):
             if missing:
                 raise SystemExit(f"{path} lacks {sorted(missing)}")
             e = dict(z=data["z"], truth=data[target].astype(np.float64), actions=data["actions"])
+            if "policy" in data.files:
+                e["policy"] = str(data["policy"])
             if name in test:
                 e["rollout"] = data["z_rollout"]
         steps = len(e["actions"])
@@ -102,6 +105,16 @@ def probe(episodes, horizon):
     variance = join(test, "truth").var(0) + 1e-6
     # Every horizon is scored on the same starting points.
     test = [(episodes[n], np.arange(len(episodes[n]["actions"]) - horizon + 1)) for n in test]
+    groups = {"all": test}
+    for e, s in test:
+        if "policy" in e:
+            groups.setdefault(e["policy"], []).append((e, s))
+    rows = [dict(episodes=name, **row) for name, group in groups.items()
+            for row in score_horizons(group, predict, variance, horizon)]
+    return float(penalty), rows
+
+
+def score_horizons(test, predict, variance, horizon):
     held = np.concatenate([predict(e["z"][s].astype(np.float64)) for e, s in test])
     rows = []
     for k in range(horizon + 1):
@@ -112,7 +125,7 @@ def probe(episodes, horizon):
         r2, error = score(truth, predict(latent.astype(np.float64)), variance)
         base_r2, base_error = score(truth, held, variance)
         rows.append(dict(horizon=k, r2=r2, nrmse=error, persistence_r2=base_r2, persistence_nrmse=base_error))
-    return float(penalty), rows
+    return rows
 
 
 def plot(results, path):
@@ -121,7 +134,7 @@ def plot(results, path):
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(5.6, 3.8), layout="constrained")
     for i, name in enumerate(dict.fromkeys(r["model"] for r in results)):
-        runs = [r["rows"] for r in results if r["model"] == name]
+        runs = [[row for row in r["rows"] if row["episodes"] == "all"] for r in results if r["model"] == name]
         color, x = COLORS[i % len(COLORS)], [row["horizon"] for row in runs[0]]
         for key, style, label in (("nrmse", "-", name), ("persistence_nrmse", ":", f"{name}, persistence")):
             ax.plot(x, np.mean([[row[key] for row in rows] for rows in runs], 0), style, color=color,
@@ -154,9 +167,9 @@ def main(args):
         penalty, rows = probe(episodes, horizon)
         size = next(iter(episodes.values()))["z"].shape[1]
         results.append(dict(model=name, folder=str(folder), latent_size=size, penalty=penalty, rows=rows))
-        print(f"{name} ({folder}), latent size {size}, penalty {penalty:g}\nhorizon    R2  persistence R2")
+        print(f"{name} ({folder}), latent size {size}, penalty {penalty:g}\nepisodes horizon     R2  persistence R2")
         for r in rows:
-            print(f"{r['horizon']:7d} {r['r2']:5.3f} {r['persistence_r2']:15.3f}")
+            print(f"{r['episodes']:8s} {r['horizon']:7d} {r['r2']:6.3f} {r['persistence_r2']:15.3f}")
     train, val, test = split(list(runs[0][2]))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "probe.json").write_text(json.dumps(dict(
