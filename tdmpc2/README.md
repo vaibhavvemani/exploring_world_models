@@ -43,10 +43,11 @@ full budget. The script uses NVIDIA MPS for the parallel stages and turns it off
 | --- | --- | --- | --- | --- |
 | Training return, last 10 episodes | 896.9 | 852.2 | 881.7 | 876.9 ± 22.7 |
 | Final evaluation, 10 episodes | 924.0 | 900.2 | 922.5 | 915.6 ± 13.3 |
-| Probe R², horizon 1 / 3 / 5 | 0.71 / 0.66 / 0.60 | 0.71 / 0.67 / 0.62 | 0.72 / 0.68 / 0.62 | |
-| Probe R², horizon 10 / 15 | 0.32 / -0.12 | 0.31 / -0.59 | 0.35 / -0.26 | |
+| Probe R², horizon 1 / 3 / 5 | 0.71 / 0.66 / 0.60 | 0.71 / 0.67 / 0.62 | 0.70 / 0.66 / 0.61 | |
+| Probe R², horizon 10 / 15 | 0.32 / -0.13 | 0.31 / -0.61 | 0.36 / -0.19 | |
 
-Decision time: 3.6 ms per action on an A100 SXM 80GB. Training time: 1.13 hours for the 3 seeds in
+Decision time: 3.6 ms per action on an A100 SXM 80GB, with full MPPI planning (`mpc: true`, 6 iterations,
+512 samples, horizon 3) and `torch.compile`; image encoding and the copy to and from the GPU are included. Training time: 1.13 hours for the 3 seeds in
 parallel, with 5.2 GB peak GPU memory per seed.
 
 ## Single steps
@@ -57,7 +58,7 @@ $PY tdmpc2/train_tdmpc2.py   --logdir $D --seed 7
 $PY tdmpc2/eval_tdmpc2.py    --logdir $D      # 10 full episodes + 256×256 video
 $PY tdmpc2/time_actions.py   --logdir $D      # 1,000 actions; refuses to run next to other runs
 $PY tdmpc2/export_latents.py --logdir $D      # 20 episodes, 1-15 step rollouts
-$PY tdmpc2/linear_probe.py   --logdir $D
+$PY tdmpc2/linear_probe.py   --run TD-MPC2=$D/latents --out $D
 $PY tdmpc2/plot_scores.py --out curves.png --run TD-MPC2=$D --run DreamerV3=path/to/dreamer/logdir
 ```
 
@@ -75,6 +76,51 @@ $PY tdmpc2/plot_scores.py --out curves.png --run TD-MPC2=$D --run DreamerV3=path
 
 Each replay episode holds `frames` (501, 64, 64, 3) uint8, `actions` (500, 6), `rewards` (500,),
 `physics_state` (501, 18) and `proprio` (501, 24). `actions[t]` leads from `frames[t]` to `frames[t+1]`.
+
+## Linear probe for any model
+
+`linear_probe.py` needs only numpy and matplotlib. It compares models on identical episodes, targets and
+train/test split:
+
+```bash
+python tdmpc2/linear_probe.py --out probe_all \
+  --run TD-MPC2=path/to/tdmpc2/latents --run DreamerV3=path/to/dreamer/latents --run JEPA=path/to/jepa/latents
+```
+
+Repeat a name to add more seeds of that model; the plot then shows their mean.
+
+### Input format
+
+One folder per trained model, one `episode_XXX.npz` per episode, with the same file names for every model.
+For an episode of T decisions, latent size D and longest horizon K:
+
+| Array | Shape | Content |
+| --- | --- | --- |
+| `z` | (T+1, D) | Latent of each real observation. `z[t]` may use frames up to `t` and actions before `t` |
+| `z_rollout` | (T, K, D) | `z_rollout[t, k-1]` predicts `z[t+k]` from `z[t]` and `actions[t:t+k]`, without seeing later frames. NaN where `t+k > T` |
+| `actions` | (T, 6) | Copied unchanged from the shared episodes |
+| `proprio` | (T+1, 24) | True states, copied unchanged from the shared episodes |
+
+D may differ between models. K may too: the longest horizon that all models have is used, or `--horizon`.
+For DreamerV3, join the deterministic and stochastic state into one vector per step. Other arrays are ignored.
+
+### What is the same for every model
+
+- **Episodes and targets:** the script compares actions and true states and stops if any folder differs.
+  `probe.json` stores a fingerprint; two results are comparable if target, horizon and fingerprint match.
+- **Split:** by file name. The last 30% of the episodes are the test set (6 of 20). The last 20% of the rest
+  choose the ridge penalty, and the probe is then refitted on all non-test episodes.
+- **Latent scale:** the penalty is relative to the latents' variance, so scale does not matter.
+
+### The shared episodes
+
+All models must encode the *same* recorded episodes, not episodes they play themselves. Use one fixed
+`latents/` folder, such as the one of seed 7: its `actions`, `proprio` and `physics_state` define the episodes.
+It holds no images. Re-render them by setting `physics_state[t]` in dm_control's `walker`/`walk` and calling
+`render(64, 64, camera_id=0)`. Do not use the replay data for this, because JEPA trains on it.
+
+The probe results above are per seed, each on that seed's own 20 episodes. For the comparison, seeds 8 and 9
+still have to be encoded on the shared episodes. Episodes played by TD-MPC2 may also favour TD-MPC2.
 
 ## Reading the probe
 

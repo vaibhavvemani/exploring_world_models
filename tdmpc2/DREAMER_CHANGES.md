@@ -29,5 +29,5 @@ All in `DreamerV3_DMC_Walker.ipynb`. No Dreamer file has been changed on this br
    the session. Set `USE_GOOGLE_DRIVE = True`, and keep `ckpt/`, `config.yaml` and `scores.jsonl`.
 
 With those checkpoints, final evaluation (10 full episodes), decision time and latent export can be done
-afterwards. Decision time has to be measured on the same GPU type as TD-MPC2 (A100 SXM 80GB). If the
-latents are saved in the format described in `export_latents.py`, `linear_probe.py` scores them unchanged.
+afterwards. Decision time has to be measured on the same GPU type as TD-MPC2 (A100 SXM 80GB). For the
+linear probe, encode the shared episodes and save the latents in the format described in `README.md`.

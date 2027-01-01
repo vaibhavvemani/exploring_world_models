@@ -29,7 +29,7 @@ analyse() {
   local D; D="$(dir "$1")"
   [ -f "$D/eval.json" ] || "$PYTHON" "$HERE/eval_tdmpc2.py" --logdir "$D" --episodes "$EVAL" || return 1
   [ -f "$D/probe.json" ] || { "$PYTHON" "$HERE/export_latents.py" --logdir "$D" --episodes "$LATENT" \
-                              && "$PYTHON" "$HERE/linear_probe.py" --logdir "$D"; }
+                              && "$PYTHON" "$HERE/linear_probe.py" --run "TD-MPC2=$D/latents" --out "$D"; }
 }
 parallel_seeds() {  # Run one stage for all seeds at once; fail if any seed fails.
   local pids=() failed=0 seed pid
